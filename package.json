@@ -1,0 +1,17 @@
+{
+  "name": "ai-http-copier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:chrome": "node scripts/build.js chrome",
+    "build:firefox": "node scripts/build.js firefox",
+    "dev:firefox": "npm run build:firefox && web-ext run --source-dir dist/firefox",
+    "lint:firefox": "npm run build:firefox && web-ext lint --source-dir dist/firefox",
+    "zip:firefox": "npm run build:firefox && web-ext build --source-dir dist/firefox --artifacts-dir artifacts",
+    "zip:chrome": "npm run build:chrome && node scripts/zip-chrome.js"
+  },
+  "devDependencies": {
+    "web-ext": "^8.0.0"
+  }
+}

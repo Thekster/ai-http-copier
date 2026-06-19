@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "AI HTTP Copier",
+  "version": "0.1.0",
+  "description": "Copy HTTP request and response details from DevTools in an AI-friendly format.",
+  "permissions": ["clipboardWrite"],
+  "devtools_page": "devtools/devtools.html",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
