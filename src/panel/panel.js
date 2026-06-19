@@ -2,8 +2,10 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const requestsEl = document.getElementById("requests");
 const clearBtn = document.getElementById("clear");
+const reloadBtn = document.getElementById("reload");
 const failedOnlyEl = document.getElementById("failedOnly");
 const jsonOnlyEl = document.getElementById("jsonOnly");
+const requestCountEl = document.getElementById("requestCount");
 const copySectionInputs = document.querySelectorAll("[data-copy-section]");
 
 const captured = [];
@@ -47,12 +49,19 @@ clearBtn?.addEventListener("click", () => {
   render();
 });
 
+reloadBtn?.addEventListener("click", () => {
+  ext.devtools.inspectedWindow.reload();
+  flash(reloadBtn, "Reloading");
+});
+
 failedOnlyEl?.addEventListener("change", render);
 jsonOnlyEl?.addEventListener("change", render);
 
 copySectionInputs.forEach((input) => {
   input.addEventListener("change", saveCopySectionOptions);
 });
+
+render();
 
 ext.devtools.network.onRequestFinished.addListener(async (entry) => {
   try {
@@ -128,21 +137,64 @@ function render() {
     return true;
   });
 
+  updateRequestCount(captured.length, visible.length, failedOnly || jsonOnly);
+
+  if (!visible.length) {
+    requestsEl.appendChild(createEmptyState(captured.length > 0));
+    return;
+  }
+
   for (const item of visible) {
     const div = document.createElement("div");
     div.className = "request";
 
-    const statusClass = item.status >= 400 ? "status error" : "status";
+    const row = document.createElement("div");
+    row.className = "row";
 
-    div.innerHTML = `
-      <div class="row">
-        <span class="method">${escapeHtml(item.method)}</span>
-        <span class="${statusClass}">${escapeHtml(String(item.status))}</span>
-        <span class="url" title="${escapeHtml(item.url)}">${escapeHtml(sanitizeUrl(item.url))}</span>
-        <button data-copy="${escapeHtml(item.id)}">Copy for AI</button>
-        <button data-curl="${escapeHtml(item.id)}">Copy cURL</button>
-      </div>
-    `;
+    const method = document.createElement("span");
+    method.className = "method";
+    method.textContent = item.method;
+
+    const status = document.createElement("span");
+    status.className = item.status >= 400 ? "status error" : "status";
+    status.textContent = String(item.status);
+
+    const safeUrl = sanitizeUrl(item.url);
+    const urlParts = getUrlParts(safeUrl);
+    const endpoint = document.createElement("div");
+    endpoint.className = "endpoint";
+    endpoint.title = safeUrl;
+
+    const endpointHost = document.createElement("span");
+    endpointHost.className = "endpoint-host";
+    endpointHost.textContent = urlParts.host;
+
+    const endpointPath = document.createElement("span");
+    endpointPath.className = "endpoint-path";
+    endpointPath.textContent = urlParts.path;
+
+    endpoint.append(endpointHost, endpointPath);
+
+    const time = document.createElement("span");
+    time.className = "request-time";
+    time.textContent = formatTime(item.startedDateTime);
+
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.dataset.copy = item.id;
+    copyButton.textContent = "Copy for AI";
+
+    const curlButton = document.createElement("button");
+    curlButton.type = "button";
+    curlButton.dataset.curl = item.id;
+    curlButton.textContent = "Copy cURL";
+
+    const actions = document.createElement("div");
+    actions.className = "request-actions";
+    actions.append(copyButton, curlButton);
+
+    row.append(method, status, endpoint, time, actions);
+    div.appendChild(row);
 
     div.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -178,46 +230,117 @@ function showRequestMenu(x, y, item) {
 
   const menu = document.createElement("div");
   menu.id = "request-menu";
-  menu.innerHTML = `
-    <button type="button" data-menu-action="copy-ai">Copy for AI</button>
-    <button type="button" data-menu-action="copy-curl">Copy cURL</button>
-    <button type="button" data-menu-action="copy-request">Copy request only</button>
-    <button type="button" data-menu-action="copy-response">Copy response only</button>
-  `;
 
-  menu.style.position = "fixed";
   menu.style.left = `${x}px`;
   menu.style.top = `${y}px`;
-  menu.style.background = "#fff";
-  menu.style.border = "1px solid #ddd";
-  menu.style.borderRadius = "6px";
-  menu.style.padding = "6px";
-  menu.style.boxShadow = "0 8px 24px rgba(0,0,0,0.12)";
-  menu.style.zIndex = "9999";
-  menu.style.display = "flex";
-  menu.style.flexDirection = "column";
-  menu.style.gap = "4px";
 
+  const copyAi = createMenuButton("copy-ai", "Copy for AI");
+  const copyCurl = createMenuButton("copy-curl", "Copy cURL");
+  const copyRequest = createMenuButton("copy-request", "Copy request only");
+  const copyResponse = createMenuButton("copy-response", "Copy response only");
+
+  menu.append(copyAi, copyCurl, copyRequest, copyResponse);
   document.body.appendChild(menu);
 
-  menu.querySelector('[data-menu-action="copy-ai"]').addEventListener("click", async () => {
+  copyAi.addEventListener("click", async () => {
     await copyText(formatForAi(item));
     removeMenu();
   });
 
-  menu.querySelector('[data-menu-action="copy-curl"]').addEventListener("click", async () => {
+  copyCurl.addEventListener("click", async () => {
     await copyText(formatCurl(item));
     removeMenu();
   });
 
-  menu.querySelector('[data-menu-action="copy-request"]').addEventListener("click", async () => {
+  copyRequest.addEventListener("click", async () => {
     await copyText(formatRequestOnly(item));
     removeMenu();
   });
 
-  menu.querySelector('[data-menu-action="copy-response"]').addEventListener("click", async () => {
+  copyResponse.addEventListener("click", async () => {
     await copyText(formatResponseOnly(item));
     removeMenu();
+  });
+}
+
+function updateRequestCount(total, visible, filtered) {
+  if (!requestCountEl) return;
+
+  if (!total) {
+    requestCountEl.textContent = "0 captured";
+    return;
+  }
+
+  requestCountEl.textContent = filtered
+    ? `${visible}/${total} shown`
+    : `${total} captured`;
+}
+
+function createEmptyState(hasCapturedRequests) {
+  const state = document.createElement("section");
+  state.className = "empty-state";
+
+  const inner = document.createElement("div");
+  inner.className = "empty-state-inner";
+
+  const kicker = document.createElement("span");
+  kicker.className = "empty-state-kicker";
+  kicker.textContent = hasCapturedRequests ? "Filtered" : "Waiting";
+
+  const title = document.createElement("h2");
+  title.textContent = hasCapturedRequests
+    ? "No requests match these filters"
+    : "No requests captured yet";
+
+  const text = document.createElement("p");
+  text.textContent = hasCapturedRequests
+    ? "Adjust filters or trigger another request."
+    : "Open Network once, then use Reload page or trigger the workflow.";
+
+  inner.append(kicker, title, text);
+  state.appendChild(inner);
+
+  return state;
+}
+
+function createMenuButton(action, text) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.menuAction = action;
+  button.textContent = text;
+  return button;
+}
+
+function getUrlParts(safeUrl) {
+  try {
+    const url = new URL(safeUrl);
+    const path = `${url.pathname}${url.search}${url.hash}`;
+
+    return {
+      host: url.host,
+      path: path || "/"
+    };
+  } catch {
+    return {
+      host: "request",
+      path: safeUrl
+    };
+  }
+}
+
+function formatTime(value) {
+  if (!value) return "";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
   });
 }
 
@@ -432,7 +555,10 @@ function redactText(text) {
     .replace(/"access_token"\s*:\s*"[^"]*"/gi, `"access_token": "[REDACTED]"`)
     .replace(/"refresh_token"\s*:\s*"[^"]*"/gi, `"refresh_token": "[REDACTED]"`)
     .replace(/"apiKey"\s*:\s*"[^"]*"/gi, `"apiKey": "[REDACTED]"`)
-    .replace(/"api_key"\s*:\s*"[^"]*"/gi, `"api_key": "[REDACTED]"`);
+    .replace(/"api_key"\s*:\s*"[^"]*"/gi, `"api_key": "[REDACTED]"`)
+    .replace(/"client_secret"\s*:\s*"[^"]*"/gi, `"client_secret": "[REDACTED]"`)
+    .replace(/"id_token"\s*:\s*"[^"]*"/gi, `"id_token": "[REDACTED]"`)
+    .replace(/((?:password|token|access_token|refresh_token|api_key|apikey|client_secret|id_token|csrf|session)=)[^&\s]*/gi, "$1[REDACTED]");
 }
 
 function formatBody(body) {
@@ -486,12 +612,4 @@ function createId() {
   }
 
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }

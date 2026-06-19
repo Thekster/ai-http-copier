@@ -1,61 +1,113 @@
-<header>
-  <div>
-    <h1>AI HTTP Copier</h1>
-    <p>Open the Network tab once, then reload or trigger requests.</p>
-  </div>
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI HTTP Copier</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">AI</span>
+          <div class="brand-copy">
+            <h1>AI HTTP Copier</h1>
+            <p>Sanitized HTTP context from DevTools Network.</p>
+          </div>
+        </div>
 
-  <div class="actions">
-    <label>
-      <input id="failedOnly" type="checkbox" />
-      Failed only
-    </label>
+        <div class="command-bar" aria-label="Panel actions">
+          <span id="requestCount" class="request-count">0 captured</span>
+          <button id="reload" class="primary-button" type="button">Reload page</button>
+          <button id="clear" class="quiet-button" type="button">Clear</button>
+        </div>
+      </header>
 
-    <label>
-      <input id="jsonOnly" type="checkbox" />
-      JSON only
-    </label>
+      <section class="workbench">
+        <aside class="settings-rail" aria-label="Capture settings">
+          <section class="rail-section">
+            <div class="rail-heading">
+              <h2>Filters</h2>
+              <p>Limit visible rows.</p>
+            </div>
 
-    <button id="clear">Clear</button>
-  </div>
-</header>
+            <div class="control-stack">
+              <label class="switch-row">
+                <span>
+                  <strong>Failed only</strong>
+                  <small>Status 400+</small>
+                </span>
+                <input id="failedOnly" type="checkbox" />
+              </label>
 
-<section class="copy-options">
-  <strong>Copy sections</strong>
+              <label class="switch-row">
+                <span>
+                  <strong>JSON only</strong>
+                  <small>JSON body or MIME</small>
+                </span>
+                <input id="jsonOnly" type="checkbox" />
+              </label>
+            </div>
+          </section>
 
-  <label>
-    <input type="checkbox" data-copy-section="prompt" />
-    Prompt
-  </label>
+          <section class="rail-section">
+            <div class="rail-heading">
+              <h2>Copy payload</h2>
+              <p>Included in Copy for AI.</p>
+            </div>
 
-  <label>
-    <input type="checkbox" data-copy-section="request" checked />
-    Request
-  </label>
+            <div class="check-list">
+              <label>
+                <input type="checkbox" data-copy-section="prompt" />
+                Prompt
+              </label>
 
-  <label>
-    <input type="checkbox" data-copy-section="requestHeaders" />
-    Request headers
-  </label>
+              <label>
+                <input type="checkbox" data-copy-section="request" checked />
+                Request
+              </label>
 
-  <label>
-    <input type="checkbox" data-copy-section="requestBody" checked />
-    Request body
-  </label>
+              <label>
+                <input type="checkbox" data-copy-section="requestHeaders" />
+                Request headers
+              </label>
 
-  <label>
-    <input type="checkbox" data-copy-section="response" />
-    Response
-  </label>
+              <label>
+                <input type="checkbox" data-copy-section="requestBody" checked />
+                Request body
+              </label>
 
-  <label>
-    <input type="checkbox" data-copy-section="responseHeaders" />
-    Response headers
-  </label>
+              <label>
+                <input type="checkbox" data-copy-section="response" />
+                Response
+              </label>
 
-  <label>
-    <input type="checkbox" data-copy-section="responseBody" checked />
-    Response body
-  </label>
-</section>
+              <label>
+                <input type="checkbox" data-copy-section="responseHeaders" />
+                Response headers
+              </label>
 
-<main id="requests"></main>
+              <label>
+                <input type="checkbox" data-copy-section="responseBody" checked />
+                Response body
+              </label>
+            </div>
+          </section>
+        </aside>
+
+        <main class="request-panel">
+          <div class="request-panel-head">
+            <div>
+              <h2>Captured requests</h2>
+              <p>Newest first. Right-click a row for more copy modes.</p>
+            </div>
+          </div>
+
+          <div id="requests" class="requests" aria-live="polite"></div>
+        </main>
+      </section>
+    </div>
+  </body>
+</html>
