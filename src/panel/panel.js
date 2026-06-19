@@ -4,8 +4,19 @@ const requestsEl = document.getElementById("requests");
 const clearBtn = document.getElementById("clear");
 const failedOnlyEl = document.getElementById("failedOnly");
 const jsonOnlyEl = document.getElementById("jsonOnly");
+const copySectionInputs = document.querySelectorAll("[data-copy-section]");
 
 const captured = [];
+
+const DEFAULT_COPY_SECTIONS = {
+  prompt: false,
+  request: true,
+  requestHeaders: false,
+  requestBody: true,
+  response: false,
+  responseHeaders: false,
+  responseBody: true
+};
 
 const SENSITIVE_HEADERS = new Set([
   "authorization",
@@ -29,20 +40,26 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "jwt"
 ]);
 
-clearBtn.addEventListener("click", () => {
+initCopySectionOptions();
+
+clearBtn?.addEventListener("click", () => {
   captured.length = 0;
   render();
 });
 
-failedOnlyEl.addEventListener("change", render);
-jsonOnlyEl.addEventListener("change", render);
+failedOnlyEl?.addEventListener("change", render);
+jsonOnlyEl?.addEventListener("change", render);
+
+copySectionInputs.forEach((input) => {
+  input.addEventListener("change", saveCopySectionOptions);
+});
 
 ext.devtools.network.onRequestFinished.addListener(async (entry) => {
   try {
     const [responseBody, responseInfo] = await getResponseContent(entry);
 
     const item = {
-      id: crypto.randomUUID(),
+      id: createId(),
       method: entry.request?.method ?? "",
       url: entry.request?.url ?? "",
       requestHeaders: entry.request?.headers ?? [],
@@ -71,12 +88,12 @@ ext.devtools.network.onRequestFinished.addListener(async (entry) => {
 function getResponseContent(entry) {
   return new Promise((resolve, reject) => {
     try {
-      // Chrome-style callback API
+      // Chrome-style callback API.
       const result = entry.getContent((content, encodingOrMime) => {
         resolve([content, encodingOrMime]);
       });
 
-      // Firefox-style Promise API
+      // Firefox-style Promise API.
       if (result && typeof result.then === "function") {
         result.then(resolve, reject);
       }
@@ -97,10 +114,13 @@ function getResponseContent(entry) {
 }
 
 function render() {
+  if (!requestsEl) return;
+
+  removeMenu();
   requestsEl.innerHTML = "";
 
-  const failedOnly = failedOnlyEl.checked;
-  const jsonOnly = jsonOnlyEl.checked;
+  const failedOnly = Boolean(failedOnlyEl?.checked);
+  const jsonOnly = Boolean(jsonOnlyEl?.checked);
 
   const visible = captured.filter((item) => {
     if (failedOnly && item.status < 400) return false;
@@ -119,10 +139,15 @@ function render() {
         <span class="method">${escapeHtml(item.method)}</span>
         <span class="${statusClass}">${escapeHtml(String(item.status))}</span>
         <span class="url" title="${escapeHtml(item.url)}">${escapeHtml(sanitizeUrl(item.url))}</span>
-        <button data-copy="${item.id}">Copy for AI</button>
-        <button data-curl="${item.id}">Copy cURL</button>
+        <button data-copy="${escapeHtml(item.id)}">Copy for AI</button>
+        <button data-curl="${escapeHtml(item.id)}">Copy cURL</button>
       </div>
     `;
+
+    div.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      showRequestMenu(event.clientX, event.clientY, item);
+    });
 
     requestsEl.appendChild(div);
   }
@@ -132,7 +157,7 @@ function render() {
       const item = captured.find((x) => x.id === button.dataset.copy);
       if (!item) return;
 
-      await navigator.clipboard.writeText(formatForAi(item));
+      await copyText(formatForAi(item));
       flash(button, "Copied");
     });
   });
@@ -142,14 +167,75 @@ function render() {
       const item = captured.find((x) => x.id === button.dataset.curl);
       if (!item) return;
 
-      await navigator.clipboard.writeText(formatCurl(item));
+      await copyText(formatCurl(item));
       flash(button, "Copied");
     });
   });
 }
 
+function showRequestMenu(x, y, item) {
+  removeMenu();
+
+  const menu = document.createElement("div");
+  menu.id = "request-menu";
+  menu.innerHTML = `
+    <button type="button" data-menu-action="copy-ai">Copy for AI</button>
+    <button type="button" data-menu-action="copy-curl">Copy cURL</button>
+    <button type="button" data-menu-action="copy-request">Copy request only</button>
+    <button type="button" data-menu-action="copy-response">Copy response only</button>
+  `;
+
+  menu.style.position = "fixed";
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+  menu.style.background = "#fff";
+  menu.style.border = "1px solid #ddd";
+  menu.style.borderRadius = "6px";
+  menu.style.padding = "6px";
+  menu.style.boxShadow = "0 8px 24px rgba(0,0,0,0.12)";
+  menu.style.zIndex = "9999";
+  menu.style.display = "flex";
+  menu.style.flexDirection = "column";
+  menu.style.gap = "4px";
+
+  document.body.appendChild(menu);
+
+  menu.querySelector('[data-menu-action="copy-ai"]').addEventListener("click", async () => {
+    await copyText(formatForAi(item));
+    removeMenu();
+  });
+
+  menu.querySelector('[data-menu-action="copy-curl"]').addEventListener("click", async () => {
+    await copyText(formatCurl(item));
+    removeMenu();
+  });
+
+  menu.querySelector('[data-menu-action="copy-request"]').addEventListener("click", async () => {
+    await copyText(formatRequestOnly(item));
+    removeMenu();
+  });
+
+  menu.querySelector('[data-menu-action="copy-response"]').addEventListener("click", async () => {
+    await copyText(formatResponseOnly(item));
+    removeMenu();
+  });
+}
+
+function removeMenu() {
+  document.getElementById("request-menu")?.remove();
+}
+
+document.addEventListener("click", removeMenu);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") removeMenu();
+});
+
 function formatForAi(item) {
-  return `You are an expert HTTP/API debugging assistant.
+  const options = getCopySectionOptions();
+  const parts = [];
+
+  if (options.prompt) {
+    parts.push(`You are an expert HTTP/API debugging assistant.
 
 Analyze this request and response. Look for possible problems in:
 - URL and route
@@ -159,35 +245,91 @@ Analyze this request and response. Look for possible problems in:
 - authentication/session issues
 - validation errors
 - backend/runtime errors
-- response status and response body
+- response status and response body`);
+  }
 
-## Request
+  if (options.request) {
+    parts.push(`## Request
+
+Method: ${item.method}
+URL: ${sanitizeUrl(item.url)}`);
+  }
+
+  if (options.requestHeaders) {
+    parts.push(`### Request Headers
+
+${formatHeaders(item.requestHeaders)}`);
+  }
+
+  if (options.requestBody) {
+    parts.push(`### Request Body
+
+${formatBody(redactText(item.requestBody))}`);
+  }
+
+  if (options.response) {
+    parts.push(`## Response
+
+Status: ${item.status} ${item.statusText || ""}`);
+  }
+
+  if (options.responseHeaders) {
+    parts.push(`### Response Headers
+
+${formatHeaders(item.responseHeaders)}`);
+  }
+
+  if (options.responseBody) {
+    parts.push(`### Response Body
+
+${formatBody(redactText(item.responseBody))}`);
+  }
+
+  if (!parts.length) {
+    return "No copy sections selected.";
+  }
+
+  return parts.join("\n\n");
+}
+
+function formatRequestOnly(item) {
+  return `## Request
 
 Method: ${item.method}
 URL: ${sanitizeUrl(item.url)}
 
 ### Request Headers
+
 ${formatHeaders(item.requestHeaders)}
 
 ### Request Body
-${formatBody(redactText(item.requestBody))}
 
-## Response
+${formatBody(redactText(item.requestBody))}
+`;
+}
+
+function formatResponseOnly(item) {
+  return `## Response
 
 Status: ${item.status} ${item.statusText || ""}
 
 ### Response Headers
+
 ${formatHeaders(item.responseHeaders)}
 
 ### Response Body
+
 ${formatBody(redactText(item.responseBody))}
 `;
 }
 
 function formatCurl(item) {
   const headers = sanitizeHeaders(item.requestHeaders)
-    .filter((h) => !["host", "content-length"].includes(h.name.toLowerCase()))
-    .map((h) => `  -H ${JSON.stringify(`${h.name}: ${h.value}`)}`)
+    .filter((header) => {
+      const name = header.name.toLowerCase();
+      return !["host", "content-length"].includes(name);
+    })
+    .map((header) => `  -H ${JSON.stringify(`${header.name}: ${header.value}`)}`)
     .join(" \\\n");
 
   const body = item.requestBody
@@ -197,6 +339,46 @@ function formatCurl(item) {
   return `curl -X ${item.method} ${JSON.stringify(sanitizeUrl(item.url))}${
     headers ? " \\\n" + headers : ""
   }${body}`;
+}
+
+function initCopySectionOptions() {
+  const saved = loadCopySectionOptions();
+
+  copySectionInputs.forEach((input) => {
+    const key = input.dataset.copySection;
+    input.checked = saved[key] ?? DEFAULT_COPY_SECTIONS[key] ?? false;
+  });
+}
+
+function getCopySectionOptions() {
+  const options = { ...DEFAULT_COPY_SECTIONS };
+
+  copySectionInputs.forEach((input) => {
+    options[input.dataset.copySection] = input.checked;
+  });
+
+  return options;
+}
+
+function saveCopySectionOptions() {
+  localStorage.setItem(
+    "aiHttpCopier.copySections",
+    JSON.stringify(getCopySectionOptions())
+  );
+}
+
+function loadCopySectionOptions() {
+  try {
+    const raw = localStorage.getItem("aiHttpCopier.copySections");
+    const parsed = raw ? JSON.parse(raw) : {};
+
+    return {
+      ...DEFAULT_COPY_SECTIONS,
+      ...parsed
+    };
+  } catch {
+    return { ...DEFAULT_COPY_SECTIONS };
+  }
 }
 
 function sanitizeHeaders(headers) {
@@ -280,17 +462,30 @@ function isJsonLike(item) {
 
   return (
     mime.includes("json") ||
-    looksLikeJson(item.requestBody.trim()) ||
-    looksLikeJson(item.responseBody.trim())
+    looksLikeJson((item.requestBody ?? "").trim()) ||
+    looksLikeJson((item.responseBody ?? "").trim())
   );
+}
+
+async function copyText(text) {
+  await navigator.clipboard.writeText(text);
 }
 
 function flash(button, text) {
   const original = button.textContent;
   button.textContent = text;
+
   setTimeout(() => {
     button.textContent = original;
   }, 1000);
+}
+
+function createId() {
+  if (crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function escapeHtml(value) {
